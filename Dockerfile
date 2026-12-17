@@ -16,5 +16,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot
 # Default config path: /config/nexus-copy-cli/config.yaml
 ENV XDG_CONFIG_HOME=/config
+ARG REPOSITORY_URL
+LABEL org.opencontainers.image.source=$REPOSITORY_URL
+LABEL org.opencontainers.image.description="Copy maven artifacts by GAV between Nexus Repository Manager 2/3 servers"
+LABEL org.opencontainers.image.licenses=MIT
 COPY --from=build /out/nexus-copy-cli /nexus-copy-cli
 ENTRYPOINT ["/nexus-copy-cli"]
