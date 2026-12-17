@@ -243,6 +243,8 @@ func isDiskError(err error) bool {
 	return false
 }
 
+// diskError is a failure to write the temp file: the disk is full or went
+// away. Another attempt runs into the same disk, so it is permanent.
 type diskError struct {
 	Err error
 }
@@ -253,4 +255,8 @@ func (e *diskError) Error() string {
 
 func (e *diskError) Unwrap() error {
 	return e.Err
+}
+
+func (e *diskError) Is(target error) bool {
+	return target == nexus.ErrPermanent
 }

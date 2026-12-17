@@ -54,9 +54,9 @@ Pushing a tag starts three jobs:
 **`docker`** builds and pushes the image to GitHub Container Registry:
 
 ```text
-ghcr.io/<owner>/nexus-copy-cli:1.2.3
-ghcr.io/<owner>/nexus-copy-cli:1.2
-ghcr.io/<owner>/nexus-copy-cli:latest
+ghcr.io/<owner>/<repository>:1.2.3
+ghcr.io/<owner>/<repository>:1.2
+ghcr.io/<owner>/<repository>:latest
 ```
 
 for `linux/amd64`, `linux/arm64` and `linux/arm/v7`.
@@ -66,12 +66,20 @@ for `linux/amd64`, `linux/arm64` and `linux/arm/v7`.
 
 ### What the tag must look like
 
-The tag is used as the version, verbatim: `nexus-copy-cli --version` prints
-`nexus-copy-cli version v1.2.3`. The image tags come from the tag too and need
-a semantic version (`v1.2.3`). A tag such as `v1.2` or `v-next` publishes a
-Release and an image tagged `latest` only. Pre-release tags (`v1.2.3-rc1`)
-build the `1.2.3-rc1` image and overwrite `latest`, so `latest` is not
-reserved for stable versions: pin a version or a digest.
+The tag must be a semantic version: `v1.2.3`, or `v1.2.3-rc.1` for a
+pre-release. A tag of any other shape (`v1.2`, `v-next`, `v1.2.3+build`)
+fails the `tag` job before anything is built.
+
+The tag is the version, verbatim: `nexus-copy-cli --version` prints
+`nexus-copy-cli version v1.2.3`. It also gives the image tags:
+
+| Tag | Image tags | GitHub Release |
+|---|---|---|
+| `v1.2.3` | `1.2.3`, `1.2`, `latest` | normal |
+| `v1.2.3-rc.1` | `1.2.3-rc.1` | marked as a pre-release; `latest` and `1.2` are not moved |
+
+So `latest` always means the latest stable release, and a pre-release cannot
+overwrite it.
 
 ### First release
 
@@ -86,7 +94,7 @@ reserved for stable versions: pin a version or a digest.
 # GitHub Actions: use the published image
 - name: Copy artifacts
   run: |
-    docker run --rm ghcr.io/<owner>/nexus-copy-cli:1.2 \
+    docker run --rm ghcr.io/<owner>/<repository>:1.2 \
       -v ${{ github.workspace }}/config:/config/nexus-copy-cli:ro \
       --source prod-src --dest backup --file artifacts.txt
 ```
@@ -101,8 +109,10 @@ one job and reuse the binary, or mirror the image to your own registry.
 
 | Symptom | Cause |
 |---|---|
+| `tag` job fails: `tag ... is not a semantic version` | The tag is not `vMAJOR.MINOR.PATCH`. Delete it and push a correct one. |
 | Release job waits | `release` starts only after `binaries` succeeded; it does not wait for `docker`. |
 | Binary has version `dev` | Built outside the workflow without `-ldflags "-X main.version=..."`. |
+| `ghcr.io/<owner>/<repository>` is not the name you expected | The image name is the GitHub repository name. A fork publishes under the fork's name. |
 
 ## Building outside GitHub Actions
 

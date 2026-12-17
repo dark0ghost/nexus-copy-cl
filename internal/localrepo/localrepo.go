@@ -36,6 +36,17 @@ func New(dir string) (*Repo, error) {
 
 func (r *Repo) Kind() nexus.Kind { return nexus.KindLocal }
 
+// permanent marks an error of the file system: permissions, a disk that is
+// full or missing, a file where a directory was expected. Trying again a
+// second later does not help, so the engine reports it at once.
+func permanent(err error) error { return fsError{err} }
+
+type fsError struct{ error }
+
+func (e fsError) Unwrap() error { return e.error }
+
+func (e fsError) Is(target error) bool { return target == nexus.ErrPermanent }
+
 // resolve maps a repository path to a file system path. A repository path
 // never escapes Root.
 func (r *Repo) resolve(p string) (string, error) {
@@ -87,7 +98,7 @@ func (r *Repo) ListVersion(ctx context.Context, g gav.GAV) ([]nexus.File, error)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, r.notFound("version directory of " + g.String())
 		}
-		return nil, fmt.Errorf("local repository: %w", err)
+		return nil, permanent(fmt.Errorf("local repository: %w", err))
 	}
 	var files []nexus.File
 	for _, e := range entries {
@@ -102,7 +113,7 @@ func (r *Repo) ListVersion(ctx context.Context, g gav.GAV) ([]nexus.File, error)
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("local repository: %w", err)
+			return nil, permanent(fmt.Errorf("local repository: %w", err))
 		}
 		files = append(files, nexus.File{Path: dir + "/" + name, Size: info.Size()})
 	}
@@ -125,7 +136,7 @@ func (r *Repo) ReadSmall(ctx context.Context, p string, max int64) ([]byte, erro
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, r.notFound("file " + p)
 		}
-		return nil, fmt.Errorf("local repository: %w", err)
+		return nil, permanent(fmt.Errorf("local repository: %w", err))
 	}
 	defer f.Close()
 	if max <= 0 {
@@ -133,7 +144,7 @@ func (r *Repo) ReadSmall(ctx context.Context, p string, max int64) ([]byte, erro
 	}
 	data, err := io.ReadAll(io.LimitReader(f, max))
 	if err != nil {
-		return nil, fmt.Errorf("local repository: read %s: %w", p, err)
+		return nil, permanent(fmt.Errorf("local repository: read %s: %w", p, err))
 	}
 	return data, nil
 }
@@ -153,12 +164,12 @@ func (r *Repo) Stat(ctx context.Context, p string) (bool, string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, "", nil
 		}
-		return false, "", fmt.Errorf("local repository: %w", err)
+		return false, "", permanent(fmt.Errorf("local repository: %w", err))
 	}
 	defer f.Close()
 	h := sha1.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return false, "", fmt.Errorf("local repository: read %s: %w", p, err)
+		return false, "", permanent(fmt.Errorf("local repository: read %s: %w", p, err))
 	}
 	return true, hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -176,12 +187,12 @@ func (r *Repo) Download(ctx context.Context, p string) (io.ReadCloser, int64, er
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, 0, r.notFound("file " + p)
 		}
-		return nil, 0, fmt.Errorf("local repository: %w", err)
+		return nil, 0, permanent(fmt.Errorf("local repository: %w", err))
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, 0, fmt.Errorf("local repository: %w", err)
+		return nil, 0, permanent(fmt.Errorf("local repository: %w", err))
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
@@ -201,26 +212,26 @@ func (r *Repo) Upload(ctx context.Context, p string, src io.Reader, size int64) 
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return fmt.Errorf("local repository: create directory: %w", err)
+		return permanent(fmt.Errorf("local repository: create directory: %w", err))
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(full), tempPrefix+"*")
 	if err != nil {
-		return fmt.Errorf("local repository: create temp file: %w", err)
+		return permanent(fmt.Errorf("local repository: create temp file: %w", err))
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if _, err := io.Copy(tmp, src); err != nil {
 		tmp.Close()
-		return fmt.Errorf("local repository: write %s: %w", p, err)
+		return permanent(fmt.Errorf("local repository: write %s: %w", p, err))
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("local repository: write %s: %w", p, err)
+		return permanent(fmt.Errorf("local repository: write %s: %w", p, err))
 	}
 	if err := os.Chmod(tmpName, 0o644); err != nil {
-		return fmt.Errorf("local repository: chmod %s: %w", p, err)
+		return permanent(fmt.Errorf("local repository: chmod %s: %w", p, err))
 	}
 	if err := os.Rename(tmpName, full); err != nil {
-		return fmt.Errorf("local repository: write %s: %w", p, err)
+		return permanent(fmt.Errorf("local repository: write %s: %w", p, err))
 	}
 	return nil
 }

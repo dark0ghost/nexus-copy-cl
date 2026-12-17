@@ -37,6 +37,9 @@ type RepoInfo struct {
 }
 
 var (
+	// ErrPermanent marks an error that another attempt cannot fix. An
+	// error may wrap it next to its own message.
+	ErrPermanent    = errors.New("permanent error")
 	ErrNotFound     = errors.New("not found")
 	ErrUnauthorized = errors.New("unauthorized")
 )

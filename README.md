@@ -60,7 +60,7 @@ nexus-copy-cli --source-url file://~/.m2/repository --dest backup com.example:li
 nexus-copy-cli --source prod-src --dest-url file:///opt/offline-repo --file artifacts.txt
 
 # Docker
-docker run --rm ghcr.io/<owner>/nexus-copy-cli:latest \
+docker run --rm ghcr.io/<owner>/<repository>:latest \
   -v ~/.config/nexus-copy-cli:/config/nexus-copy-cli:ro \
   --source prod-src --dest backup com.example:lib-a:1.0.0
 ```

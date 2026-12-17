@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 const smallReadLimit = 1024 * 1024
@@ -91,10 +92,23 @@ func (n *nexus3) ListVersion(ctx context.Context, g gav.GAV) ([]File, error) {
 		return nil, err
 	}
 	if len(components) == 0 {
-		if err := n.warmProxy(ctx, g); err != nil {
+		present, err := n.warmProxy(ctx, g)
+		if err != nil {
 			return nil, err
 		}
-		if components, err = n.componentsOf(ctx, g); err != nil {
+		// The POM is there but the listing does not know the component
+		// yet: a proxy indexes what it just fetched, and Nexus shows a
+		// component in its listings about two seconds after the upload.
+		// Give it a few seconds before calling the GAV missing.
+		for i := 0; present && i < listingWaitAttempts; i++ {
+			if components, err = n.componentsOf(ctx, g); err != nil || len(components) > 0 {
+				break
+			}
+			if err = pause(ctx, listingWait); err != nil {
+				return nil, err
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -249,24 +263,45 @@ func fileExtension(pom []byte) string {
 // GAV. A proxy repository lists nothing for an artifact nobody ever asked it
 // for: the files have to be requested once before they show up in a listing.
 // Only these two are requested; classifier variants stay unknown.
-func (n *nexus3) warmProxy(ctx context.Context, g gav.GAV) error {
+//
+// present reports whether the POM exists: when it does, the component is on
+// the server, listed or not.
+func (n *nexus3) warmProxy(ctx context.Context, g gav.GAV) (present bool, err error) {
 	dir := g.DirPath()
 	base := dir + "/" + g.ArtifactID + "-" + g.Version
 	data, err := n.ReadSmall(ctx, base+".pom", 1024*1024)
 	if err != nil {
 		// Without a POM the component is not there; the listing says so.
 		if errors.Is(err, ErrNotFound) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	resp, err := n.c.do(ctx, "GET", n.c.contentURL3(base+"."+fileExtension(data)), nil, -1, nil)
 	if err != nil {
-		return err
+		return true, err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-	return ctx.Err()
+	return true, ctx.Err()
+}
+
+// How long a listing that stays empty after the POM was found is given: a
+// few seconds in all, interruptible.
+const (
+	listingWait         = time.Second
+	listingWaitAttempts = 5
+)
+
+func pause(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // isEndpointMissing reports whether the server does not have the endpoint

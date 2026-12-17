@@ -18,6 +18,7 @@ import (
 	"nexus-copy-cli/internal/gav"
 	"nexus-copy-cli/internal/nexus"
 	"nexus-copy-cli/internal/snapshot"
+	"nexus-copy-cli/internal/transfer"
 )
 
 // newRepo creates a repository with the given files.
@@ -416,5 +417,31 @@ func TestConcurrentUploadSameFile(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(r.Root, releaseDir))
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("directory = %v, %v; want the single file", entries, err)
+	}
+}
+
+// A file system error must not be retried by the engine: it does not fix
+// itself in a second, and retries only delay the report.
+func TestFileSystemErrorsAreNotRetried(t *testing.T) {
+	r := newRepo(t, map[string]string{releaseDir + "/lib-a-1.0.0.jar": "jar"})
+	// A file where the directory of another version should be.
+	if err := os.WriteFile(filepath.Join(r.Root, "blocked"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := r.Upload(context.Background(), "blocked/1.0/a-1.0.jar", strings.NewReader("a"), 1)
+	if err == nil {
+		t.Fatal("want an error: a file is in the way of the directory")
+	}
+	if transfer.Retryable(err) {
+		t.Fatalf("the error must not be retryable: %v", err)
+	}
+	_, _, err = r.Stat(context.Background(), "blocked/1.0/a-1.0.jar")
+	if err == nil || transfer.Retryable(err) {
+		t.Fatalf("Stat must fail with an error that is not retryable, got %v", err)
+	}
+	// "Not found" stays not found, whatever wraps it.
+	_, _, err = r.Stat(context.Background(), "missing.jar")
+	if err != nil {
+		t.Fatalf("Stat of a missing file = %v", err)
 	}
 }

@@ -24,7 +24,7 @@ Pick one:
 - **Docker**:
 
   ```bash
-  docker run --rm ghcr.io/dark0ghost/nexus-copy-cli:latest --version
+  docker run --rm ghcr.io/<owner>/<repository>:latest --version
   ```
 
 Check it:
@@ -143,7 +143,7 @@ nexus-copy-cli --source prod-src --dest-url file:///opt/offline-repo \
 ## 6. In Docker
 
 ```bash
-docker run --rm ghcr.io/<owner>/nexus-copy-cli:latest \
+docker run --rm ghcr.io/<owner>/<repository>:latest \
   -v ~/.config/nexus-copy-cli:/config/nexus-copy-cli:ro \
   --source prod-src --dest backup com.example:lib-a:1.0.0
 ```
@@ -151,7 +151,7 @@ docker run --rm ghcr.io/<owner>/nexus-copy-cli:latest \
 For a local repository as a side, bind-mount it into the container:
 
 ```bash
-docker run --rm ghcr.io/<owner>/nexus-copy-cli:latest \
+docker run --rm ghcr.io/<owner>/<repository>:latest \
   -v ~/.m2:/m2:ro \
   --source-url file:///m2/repository \
   --dest-url https://nexus-b.example.com --dest-repository maven-releases \

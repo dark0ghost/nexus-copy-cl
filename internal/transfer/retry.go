@@ -34,7 +34,7 @@ func Retryable(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, nexus.ErrNotFound) || errors.Is(err, nexus.ErrUnauthorized) {
+	if errors.Is(err, nexus.ErrNotFound) || errors.Is(err, nexus.ErrUnauthorized) || errors.Is(err, nexus.ErrPermanent) {
 		return false
 	}
 	if errors.Is(err, context.Canceled) {

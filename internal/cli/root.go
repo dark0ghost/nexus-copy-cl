@@ -217,7 +217,8 @@ func helpTemplate(flags ...urf.Flag) string {
 		lines = append(lines, l)
 	}
 	var b strings.Builder
-	b.WriteString(rootShort + "\n\nUsage:\n  " + rootUse + "\n\nFlags:\n")
+	b.WriteString(rootShort + "\n\nUsage:\n  " + rootUse + "\n\nCommands:\n  completion\t" +
+		completionCommand(io.Discard).Usage + "\n\nFlags:\n")
 	for _, l := range lines {
 		b.WriteString(l.left + " " + strings.Repeat(" ", maxlen-len(l.left)+1) + " " + l.usage + "\n")
 	}

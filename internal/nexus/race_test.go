@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"nexus-copy-cli/internal/gav"
 )
@@ -233,11 +234,20 @@ func TestNexus3ProxyIsWarmedUp(t *testing.T) {
 	f, srv := newFake(t, 200, 404)
 	var mu sync.Mutex
 	fetched := map[string]bool{}
+	polls := 0
 	f.onGet = func(r *http.Request) (int, string, bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.URL.Path {
 		case "/service/rest/v1/search":
+			// Like Nexus, the listing shows the component only some
+			// polls after the files arrived.
+			if fetched[pomURL] && fetched[jarURL] {
+				polls++
+				if polls < 3 {
+					return 200, `{"items":[]}`, true
+				}
+			}
 			if fetched[pomURL] && fetched[jarURL] {
 				return 200, `{"items":[{"group":"com.example","name":"lib-a","version":"1.0.0","assets":[{"path":"/` + dir + `/lib-a-1.0.0.jar","fileSize":3},{"path":"/` + dir + `/lib-a-1.0.0.pom","fileSize":5}]}]}`, true
 			}
@@ -259,13 +269,18 @@ func TestNexus3ProxyIsWarmedUp(t *testing.T) {
 	if len(files) != 2 || files[0].Path != dir+"/lib-a-1.0.0.jar" {
 		t.Fatalf("listing after the warm-up = %+v", files)
 	}
+	if polls != 3 {
+		t.Fatalf("the listing was polled %d times after the warm-up, want 3", polls)
+	}
 
 	// Without a POM on the proxy the component is not found, and the
 	// artifact is not requested.
 	f2, srv2 := newFake(t, 200, 404)
 	var jarAsked bool
+	searches := 0
 	f2.onGet = func(r *http.Request) (int, string, bool) {
 		if r.URL.Path == "/service/rest/v1/search" {
+			searches++
 			return 200, `{"items":[]}`, true
 		}
 		if strings.HasSuffix(r.URL.Path, ".jar") {
@@ -274,11 +289,16 @@ func TestNexus3ProxyIsWarmedUp(t *testing.T) {
 		return 0, "", false
 	}
 	cl2 := New(srv2.URL, "repo", KindNexus3, "u", "p", srv2.Client(), nil)
+	started := time.Now()
 	if _, err := cl2.ListVersion(context.Background(), gav1); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("ListVersion: error = %v, want ErrNotFound", err)
 	}
 	if jarAsked {
 		t.Fatal("the artifact must not be requested when the POM is missing")
+	}
+	// Without a POM there is nothing to wait for: the GAV is missing now.
+	if searches != 1 || time.Since(started) > listingWait {
+		t.Fatalf("a missing GAV must cost one listing and no wait, got %d listings in %s", searches, time.Since(started))
 	}
 }
 

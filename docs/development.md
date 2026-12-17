@@ -163,17 +163,44 @@ tests:
 | Each snapshot build is its own component | `gav.IsBuildVersion`, `buildVersion`; `TestNexus3SnapshotBuildsAreListed` |
 | A proxy lists nothing until the files were requested once | `warmProxy` requests the POM and the main artifact; `TestNexus3ProxyIsWarmedUp` |
 | `<packaging>bundle</packaging>` is published as `.jar` | `fileExtension`; `TestFileExtension` |
+| A component shows up in the listings about two seconds after its upload: a copy read back at once was "not found" | the listing is polled for a few seconds when the POM is there; `TestNexus3ProxyIsWarmedUp` |
 | A snapshot was uploaded into a `RELEASE` repository and failed one file at a time | preflight targets; `TestSnapshotIntoReleaseRepoIsRefusedBeforeUpload` |
 | A throttled account (`429 Too many authentication attempts`) came as a whole HTML page, and as "cannot detect Nexus version" | `errorBody`, `describeProbe`; `TestErrorBody`, `TestDetectFailureNamesTheAnswers` |
 | Credentials from the environment broke a `file://` side | credentials and `api` are ignored for a directory |
+| A file system error (a directory that cannot be written, a full temp disk) was retried four times, for eight seconds | `nexus.ErrPermanent`; `TestFileSystemErrorsAreNotRetried`, `TestEngineDoesNotRetryDiskErrors` |
 | A raw `PUT` leaves no `.sha1`/`.md5` next to the file: Nexus 3 generates none | not a defect: checksums are copied only when the source has them |
+
+Checked against the real server with `deploy/nexus/faultproxy.go`, a proxy
+that breaks responses on purpose:
+
+| Scenario | Result |
+|---|---|
+| `503` on the first requests, retries on | copied after the backoff |
+| `503` on every request, no retries | every file `FAILED`, exit `1`, nothing written |
+| every download cut after 1 KiB, once per request | retried, checksum verified |
+| every download cut, retries exhausted | every file `FAILED`, exit `1`, no temp file left |
+| one byte flipped in each jar | `sha1 mismatch`, the jars are not uploaded |
+| `429` with `Retry-After: 2` | the 2 seconds are honoured |
+| the server never answers, `--timeout 1s` | `context deadline exceeded` after the timeout per attempt |
+| an upload slower than `--timeout` | `FAILED`, exit `1` |
+| uploads answered `401` | the run aborts, exit `2` |
+| 800 MB in 4 files, local to Nexus and back, concurrency 4 and 8 | checksums verified; about 4 s and 2 s on localhost |
+| `SIGTERM` in the middle of a copy | exit `130`, no half-written file, no temp file; the next run completes the copy |
 
 The fake of Nexus 3 in `internal/cli/root_test.go` (`nx3srv`) answers both
 listing endpoints with every registered component, without filters, the way
 Nexus 3.99 does: keep it so when you extend it.
 
-**Nexus 2 was never tried against a real server.** Its client is written
-from the documented API and tested with hand-made fixtures only.
+Never tried for real:
+
+- **Nexus 2.** Its client is written from the documented API and tested with
+  hand-made fixtures only.
+- **Other versions of Nexus 3** than 3.99.2. Where an older version behaves
+  differently, that is modelled in tests, not observed.
+- **The release workflow.** No tag was pushed: binaries, the image in
+  `ghcr.io` and the GitHub Release were never built by GitHub.
+- **The fish and PowerShell completion scripts.** Not executed; bash was run
+  for real.
 
 ## Building a release by hand
 

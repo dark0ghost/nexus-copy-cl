@@ -2,7 +2,9 @@ package transfer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -209,4 +211,33 @@ func TestConcurrentRetrierAndReportAreSafe(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// A full disk and a missing disk do not recover in a second: their errors
+// are reported at once instead of after the retries.
+func TestEngineDoesNotRetryDiskErrors(t *testing.T) {
+	src := newFakeRepo()
+	var items []*PlanItem
+	for i := 0; i < 3; i++ {
+		path := fmt.Sprintf("com/example/lib/1.0.0/lib-%d-1.0.0.jar", i)
+		src.files[path] = []byte("content")
+		items = append(items, mkItem(relGAV, path, "content", "rel"))
+	}
+	e := newEngine(src, newFakeRepo(), newFakeProgress(), filepath.Join(t.TempDir(), "missing"))
+	started := time.Now()
+	stats := e.Run(context.Background(), planOf(items...))
+	if stats.Failed != len(items) || stats.Copied != 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("disk errors took %s: they must not be retried", took)
+	}
+	for _, it := range items {
+		if !errors.Is(it.Err, nexus.ErrPermanent) {
+			t.Fatalf("error of %s = %v, want a permanent error", it.File.Path, it.Err)
+		}
+	}
+	if Retryable(&diskError{Err: errors.New("no space left on device")}) {
+		t.Fatal("a disk error must not be retryable")
+	}
 }

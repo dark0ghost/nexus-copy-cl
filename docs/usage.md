@@ -142,14 +142,17 @@ the download is retried, and the file is reported as `FAILED`
 - Each download and upload is retried up to `--retries` times (default `3`)
   on network errors, timeouts, HTTP 408, 429 and 5xx, and on a checksum
   mismatch. `404`, `401` and `403` are not retried.
+- Errors of the local disk are not retried either: a directory that cannot
+  be written, a full temp directory, a file in the way of a directory. They
+  are reported at once.
 - The delay starts at 1 second and doubles up to 30 seconds, with ±20% jitter.
   A `Retry-After` header larger than the delay is honoured.
 - `--timeout` (default `30m`) bounds one download or upload attempt.
-- `Ctrl-C` (or `SIGTERM`) stops the run and exits with `130`. Uploads
-  already finished stay in place. The upload that was in progress is cut
-  short: in a local directory nothing half-written is left behind, on Nexus
-  what the server kept may be incomplete. Run `--overwrite` once to be sure
-  it is replaced.
+- `Ctrl-C` (or `SIGTERM`) stops the run and exits with `130`. The temp
+  files of the downloads in progress are removed; uploads already finished
+  stay in place. The upload that was in progress is cut
+  short: in a local directory nothing half-written is left behind; on Nexus
+  the next run copies the file again if its checksum differs.
 - An upload rejected as unauthorized (`401`/`403`) stops the whole run:
   the remaining files are not attempted.
 
@@ -213,6 +216,10 @@ repository (a mirror of Maven Central or of another Nexus) has nothing to
 list for an artifact nobody has asked it for yet. When the listing comes
 back empty, the tool requests the POM and the main artifact of the GAV from
 the proxy once, which makes the proxy fetch and cache them, and lists again.
+Nexus indexes a component a moment after a file arrives, so the listing is
+polled for up to five seconds before the GAV is called missing. The same
+covers a component that was uploaded a second ago, by this tool or by
+anything else.
 What a proxy then holds, and what gets copied:
 
 - the POM and the main artifact, always;
@@ -239,7 +246,9 @@ ones exist upstream.
 | `HTTP 403 ...` on every upload to a fresh Nexus | The Community Edition requires the EULA to be accepted (wizard at the UI or `POST /service/rest/v1/system/eula`), and the `admin` account must have its password changed from the generated one. |
 | `sha1 mismatch: got ..., want ...` | The source served a file that differs from its checksum, or the download was cut. Run again with `--overwrite`; check the network if it stays. |
 | `destination authorization failed for ...: check deploy permissions` | The uploads are rejected as unauthorized; the run was stopped. |
-| `cannot write temp file: ... no space left on device` | Free the temp directory or point `--temp-dir` elsewhere. |
+| `cannot write temp file: ... no space left on device` | Free the temp directory or point `--temp-dir` elsewhere. Not retried: every file fails at once. |
+| `local repository: create directory: ... permission denied` | The directory side is not writable by the user running the tool. Not retried. |
+| `context deadline exceeded` | One download or upload took longer than `--timeout`. Raise it for large files on a slow link. |
 | `no GAVs given: pass groupId:artifactId:version arguments or use --file PATH` | Give at least one GAV. |
 
 `--verbose` shows every request with its URL and status, which settles most
