@@ -108,10 +108,29 @@ about 140 µs and 315 allocations per file. The time of a real copy is
 dominated by the network, so the benchmarks are here to catch regressions and
 races, not to tune copying.
 
-One race was found this way: `ResolveAll` resolves GAVs in parallel
-goroutines, so every cache on that path must be concurrency-safe. A
-benchmark that avoided a data race in `snapshot.tsReCache` pointed at it.
-Write benchmarks that exercise the parallel paths.
+## Races
+
+CI and the everyday commands run tests with `-race`, but the detector only
+sees what the tests run in parallel. The parallel paths are covered by
+dedicated tests, named `TestConcurrent…` or placed in `race_test.go`:
+
+| Package | What runs in parallel |
+|---|---|
+| `internal/transfer` | `ResolveAll` with many SNAPSHOT versions and no metadata, mixed with errors; the engine with 32 workers; abort and cancel in the middle of a run; one `Retrier` shared by all workers |
+| `internal/localrepo` | Uploads, listings, stats and downloads on one directory; 32 uploads of the same file; a listing while an upload finishes |
+| `internal/nexus` | The first use of one client by 64 goroutines (detection happens once); concurrent reads and uploads through one client |
+| `internal/report` | Events from 32 workers; lines never interleave |
+| `internal/cli` | The whole tool with `--concurrency 16`, local to Nexus and back |
+
+Two defects were found by these tests. `snapshot.tsReCache` was a plain map
+written from the goroutines of `ResolveAll`; with the map put back,
+`TestResolveAllConcurrentSnapshotsWithoutMetadata` fails with `DATA RACE` and
+`concurrent map writes`. `localrepo.ListVersion` failed when an upload
+renamed its temp file between reading the directory and `Info()`, and listed
+such temp files as artifacts.
+
+When you add a path that runs in a worker, add a test that puts many workers
+on it, and run it with `-race -count=5`.
 
 ## Building a release by hand
 

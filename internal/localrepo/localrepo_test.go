@@ -6,10 +6,13 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"nexus-copy-cli/internal/gav"
@@ -244,4 +247,174 @@ func TestKindAndRepoInfo(t *testing.T) {
 func sha1Of(s string) string {
 	sum := sha1.Sum([]byte(s))
 	return hex.EncodeToString(sum[:])
+}
+
+// TestConcurrentAccess puts many goroutines on one repository at once, as the
+// engine does with a local side. Run with -race.
+func TestConcurrentAccess(t *testing.T) {
+	r := newRepo(t, nil)
+	ctx := context.Background()
+	const workers, perWorker = 24, 8
+
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*perWorker*4)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				// Workers share artifact directories: w/4 land in the same one.
+				g := gav.GAV{GroupID: "com.example", ArtifactID: fmt.Sprintf("lib-%d", w/4), Version: fmt.Sprintf("%d.0.0", i)}
+				dir := g.DirPath()
+				path := dir + "/" + g.ArtifactID + "-" + g.Version + ".jar"
+				body := []byte(fmt.Sprintf("body-%d-%d", w, i))
+				if err := r.Upload(ctx, path, bytes.NewReader(body), int64(len(body))); err != nil {
+					errs <- fmt.Errorf("Upload: %w", err)
+				}
+				if _, err := r.ListVersion(ctx, g); err != nil && !errors.Is(err, nexus.ErrNotFound) {
+					errs <- fmt.Errorf("ListVersion: %w", err)
+				}
+				if _, _, err := r.Stat(ctx, path); err != nil {
+					errs <- fmt.Errorf("Stat: %w", err)
+				}
+				rc, _, err := r.Download(ctx, path)
+				if err != nil {
+					errs <- fmt.Errorf("Download: %w", err)
+					continue
+				}
+				if _, err := io.Copy(io.Discard, rc); err != nil {
+					errs <- fmt.Errorf("read: %w", err)
+				}
+				rc.Close()
+				if _, err := r.ReadSmall(ctx, path+".sha1", 0); err != nil && !errors.Is(err, nexus.ErrNotFound) {
+					errs <- fmt.Errorf("ReadSmall: %w", err)
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+
+	// Every file made it and no temp file is left behind. The workers of a
+	// group (w/4) wrote the same paths, so each group left perWorker files.
+	if files, want := countFiles(t, r.Root), (workers/4)*perWorker; files != want {
+		t.Fatalf("files after the run = %d, want %d", files, want)
+	}
+	if temps := countTempFiles(t, r.Root); temps != 0 {
+		t.Fatalf("%d temp files are left behind", temps)
+	}
+	for i := 0; i < perWorker; i++ {
+		g := gav.GAV{GroupID: "com.example", ArtifactID: "lib-0", Version: fmt.Sprintf("%d.0.0", i)}
+		list, err := r.ListVersion(ctx, g)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("ListVersion(%s) = %d files, %v; want 1", g, len(list), err)
+		}
+	}
+}
+
+// TestListVersionIgnoresUploadsInProgress: a temp file of an upload must
+// neither show up as an artifact nor break the listing when it is renamed.
+func TestListVersionIgnoresUploadsInProgress(t *testing.T) {
+	r := newRepo(t, map[string]string{releaseDir + "/lib-a-1.0.0.jar": "jar"})
+	tmp, err := os.CreateTemp(filepath.Join(r.Root, releaseDir), tempPrefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tmp.WriteString("half of a jar"); err != nil {
+		t.Fatal(err)
+	}
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+
+	// The upload finishes before the listing reads the entry: only the name
+	// is left, and it must be skipped without an error.
+	g := mustGAV(t, "com.example:lib-a:1.0.0")
+	entries, err := os.ReadDir(filepath.Join(r.Root, releaseDir))
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("setup: entries = %v, %v", entries, err)
+	}
+	if err := os.Remove(tmp.Name()); err != nil {
+		t.Fatal(err)
+	}
+	// The stale entries report the removed temp file.
+	gone := false
+	for _, e := range entries {
+		if _, err := e.Info(); errors.Is(err, os.ErrNotExist) {
+			gone = true
+		}
+	}
+	if !gone {
+		t.Fatal("setup: the removed temp file is still reported by the stale entry")
+	}
+	list, err := r.ListVersion(context.Background(), g)
+	if err != nil || len(list) != 1 || list[0].Name() != "lib-a-1.0.0.jar" {
+		t.Fatalf("ListVersion = %v, %v; want the jar alone", list, err)
+	}
+}
+
+func countFiles(t *testing.T, root string) int {
+	t.Helper()
+	n := 0
+	walk(t, root, func(d os.DirEntry) {
+		if !d.IsDir() && !strings.HasPrefix(d.Name(), tempPrefix) {
+			n++
+		}
+	})
+	return n
+}
+
+func countTempFiles(t *testing.T, root string) int {
+	t.Helper()
+	n := 0
+	walk(t, root, func(d os.DirEntry) {
+		if strings.HasPrefix(d.Name(), tempPrefix) {
+			n++
+		}
+	})
+	return n
+}
+
+func walk(t *testing.T, root string, fn func(os.DirEntry)) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(_ string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			fn(d)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentUploadSameFile(t *testing.T) {
+	r := newRepo(t, nil)
+	p := releaseDir + "/lib-a-1.0.0.jar"
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			body := []byte(fmt.Sprintf("writer-%02d", i))
+			if err := r.Upload(context.Background(), p, bytes.NewReader(body), int64(len(body))); err != nil {
+				t.Error(err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	// The file is one complete write of one writer, never a mixture.
+	got := readFile(t, r.Root, p)
+	if len(got) != len("writer-00") {
+		t.Fatalf("file content = %q", got)
+	}
+	entries, err := os.ReadDir(filepath.Join(r.Root, releaseDir))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("directory = %v, %v; want the single file", entries, err)
+	}
 }

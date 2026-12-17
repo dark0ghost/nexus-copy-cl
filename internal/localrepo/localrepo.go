@@ -54,12 +54,15 @@ func (r *Repo) RepoInfo(context.Context, string) (nexus.RepoInfo, error) {
 	return nexus.RepoInfo{Name: filepath.Base(r.Root), Format: "maven2", Type: "hosted"}, nil
 }
 
+// tempPrefix marks the files of uploads in progress.
+const tempPrefix = ".nxcopy-"
+
 // listable reports whether a file of a version directory is an artifact.
 // Maven leaves markers of failed or remote downloads next to the artifacts,
-// and per-repository metadata is meaningless outside the directory it was
-// downloaded to.
+// per-repository metadata is meaningless outside the directory it was
+// downloaded to, and a temp file is not an artifact yet.
 func listable(name string) bool {
-	if strings.HasPrefix(name, "maven-metadata") || name == "resolver-status.properties" {
+	if strings.HasPrefix(name, tempPrefix) || strings.HasPrefix(name, "maven-metadata") || name == "resolver-status.properties" {
 		return false
 	}
 	for _, skip := range []string{".lastUpdated", ".part", ".part.lock"} {
@@ -93,6 +96,11 @@ func (r *Repo) ListVersion(ctx context.Context, g gav.GAV) ([]nexus.File, error)
 			continue
 		}
 		info, err := e.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			// An upload of another worker finished and renamed its temp
+			// file between ReadDir and Info.
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("local repository: %w", err)
 		}
@@ -195,7 +203,7 @@ func (r *Repo) Upload(ctx context.Context, p string, src io.Reader, size int64) 
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return fmt.Errorf("local repository: create directory: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(full), ".nxcopy-*")
+	tmp, err := os.CreateTemp(filepath.Dir(full), tempPrefix+"*")
 	if err != nil {
 		return fmt.Errorf("local repository: create temp file: %w", err)
 	}

@@ -67,13 +67,13 @@ func (f *fakeNexus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if body, ok := f.files[r.URL.Path]; ok {
+		if body := f.getFile(r.URL.Path); body != "" {
 			_, _ = w.Write([]byte(body))
 			return
 		}
 		http.Error(w, "not found", http.StatusNotFound)
 	case http.MethodHead:
-		if _, ok := f.files[r.URL.Path]; ok {
+		if f.getFile(r.URL.Path) != "" {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
