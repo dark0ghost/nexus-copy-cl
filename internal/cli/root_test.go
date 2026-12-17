@@ -77,17 +77,11 @@ func (s *nx3srv) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/service/rest/v1/repositorySettings":
 		_, _ = w.Write([]byte(s.settings))
 		return
-	case "/service/rest/v1/components":
-		q := r.URL.Query()
-		key := q.Get("namespace") + "|" + q.Get("name") + "|" + q.Get("version")
-		s.mu.Lock()
-		body, ok := s.comps[key]
-		s.mu.Unlock()
-		if ok {
-			_, _ = w.Write([]byte(body))
-			return
-		}
-		_, _ = w.Write([]byte(`{"items": [], "continuationToken": null}`))
+	case "/service/rest/v1/search", "/service/rest/v1/components":
+		// Like Nexus 3.99, the filters of the request are not applied by
+		// the server: every registered component is answered, and it is up
+		// to the client to keep the ones with the asked coordinates.
+		w.Write(s.allComponents())
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/repository/") {
@@ -155,6 +149,36 @@ func (s *nx3srv) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// allComponents answers one page with every registered component.
+func (s *nx3srv) allComponents() []byte {
+	type page struct {
+		Items             []json.RawMessage `json:"items"`
+		ContinuationToken string            `json:"continuationToken"`
+	}
+	out := page{}
+	s.mu.Lock()
+	keys := make([]string, 0, len(s.comps))
+	for k := range s.comps {
+		keys = append(keys, k)
+	}
+	pages := make([]string, len(keys))
+	for i, k := range keys {
+		pages[i] = s.comps[k]
+	}
+	s.mu.Unlock()
+	for _, body := range pages {
+		var p page
+		if json.Unmarshal([]byte(body), &p) == nil {
+			out.Items = append(out.Items, p.Items...)
+		}
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return []byte(`{"items": []}`)
+	}
+	return data
+}
+
 func (s *nx3srv) setComponents(group, name, version string, paths []string) {
 	type checksums struct {
 		SHA1 string `json:"sha1"`
@@ -165,14 +189,17 @@ func (s *nx3srv) setComponents(group, name, version string, paths []string) {
 		Checksum checksums `json:"checksum"`
 	}
 	type item struct {
-		Assets []asset `json:"assets"`
+		Group   string  `json:"group"`
+		Name    string  `json:"name"`
+		Version string  `json:"version"`
+		Assets  []asset `json:"assets"`
 	}
 	page := struct {
 		Items []item `json:"items"`
 	}{}
 	for _, p := range paths {
 		data := s.content(p)
-		page.Items = append(page.Items, item{Assets: []asset{{
+		page.Items = append(page.Items, item{Group: group, Name: name, Version: version, Assets: []asset{{
 			Path:     p,
 			FileSize: int64(len(data)),
 			Checksum: checksums{SHA1: sha1hex(data)},

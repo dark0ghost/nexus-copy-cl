@@ -263,8 +263,6 @@ func TestValidateLocalErrors(t *testing.T) {
 		{"file url with a query", Server{URL: "file:///repo?x=1"}, remote, "source.url: URL must not contain query"},
 		{"unexpanded home", Server{URL: "file:///~u/repo"}, remote, "cannot expand ~"},
 		{"repository on a directory", Server{URL: "file:///repo", Repository: "r"}, remote, "source.repository: must not be set for a local directory"},
-		{"api on a directory", Server{URL: "file:///repo", API: "nexus3"}, remote, "source.api: a local directory has no Nexus API"},
-		{"credentials on a directory", Server{URL: "file:///repo", Username: "u"}, remote, "source.username: credentials are not used"},
 		{"snapshot repository on a directory", remote, Server{URL: "file:///repo", SnapshotRepository: "snap"}, "dest.snapshot_repository"},
 		{"same directory", local, local, "same directory"},
 		{"same directory by another spelling", local, Server{URL: "file://localhost/home/u/.m2/repository/"}, "same directory"},
@@ -283,10 +281,13 @@ func TestValidateLocalErrors(t *testing.T) {
 func TestValidateLocalOK(t *testing.T) {
 	remote := Server{URL: "https://a", Repository: "r"}
 	for name, pair := range map[string][2]Server{
-		"local source":            {Server{URL: "file:///repo"}, remote},
-		"local dest":              {remote, Server{URL: "file:///repo"}},
-		"local to local":          {Server{URL: "file:///a"}, Server{URL: "file:///b"}},
-		"auto api on a directory": {Server{URL: "file:///a", API: APIAuto}, remote},
+		"local source":   {Server{URL: "file:///repo"}, remote},
+		"local dest":     {remote, Server{URL: "file:///repo"}},
+		"local to local": {Server{URL: "file:///a"}, Server{URL: "file:///b"}},
+		// Credentials and api reach a directory side through the environment
+		// set up for the Nexus side: they are ignored.
+		"credentials and api on a directory": {Server{URL: "file:///a", Username: "u", Password: "p", API: "nexus3"}, remote},
+		"env credentials for both sides":     {Server{URL: "file:///a", Username: "u", Password: "p"}, Server{URL: "https://b", Repository: "r", Username: "u", Password: "p"}},
 	} {
 		if err := Validate(pair[0], pair[1], 8); err != nil {
 			t.Fatalf("%s: Validate: unexpected error: %v", name, err)

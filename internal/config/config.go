@@ -283,7 +283,9 @@ func localDir(s Server) string {
 }
 
 // validateLocalServer checks a server that is a local directory. The
-// directory is the repository root: no repository name, no credentials.
+// directory is the repository root, so it has no repository name. Credentials
+// and api are ignored: set for a Nexus side, they often reach the directory
+// side through the environment.
 func validateLocalServer(role string, s Server, u *url.URL) error {
 	if u.Host != "" && u.Host != "localhost" {
 		return fmt.Errorf("%s.url: file URL must not have a host, got %q", role, s.URL)
@@ -300,14 +302,7 @@ func validateLocalServer(role string, s Server, u *url.URL) error {
 	if s.Repository != "" {
 		return fmt.Errorf("%s.repository: must not be set for a local directory, the URL is the repository root (got %q)", role, s.Repository)
 	}
-	switch s.API {
-	case "", APIAuto:
-	default:
-		return fmt.Errorf("%s.api: a local directory has no Nexus API, got %q", role, s.API)
-	}
-	if s.Username != "" || s.Password != "" {
-		return fmt.Errorf("%s.username: credentials are not used by a local directory", role)
-	}
+	// Credentials and the API version are ignored.
 	return nil
 }
 

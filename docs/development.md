@@ -132,6 +132,49 @@ such temp files as artifacts.
 When you add a path that runs in a worker, add a test that puts many workers
 on it, and run it with `-race -count=5`.
 
+## Against a real Nexus
+
+The unit tests run against in-process fakes and prove the logic, not that
+the fakes behave like Nexus. A real server changed the code each time it was
+tried, so run the copy paths against one before a release.
+
+```bash
+docker compose -f deploy/nexus/docker-compose.yml up -d      # Nexus 3, about 5 minutes
+# see deploy/nexus/README.md for the first steps: password, EULA
+go build -o /tmp/nexus-copy-cli ./cmd
+export NEXUS_COPY_SOURCE_USERNAME=admin NEXUS_COPY_SOURCE_PASSWORD=... \
+       NEXUS_COPY_DEST_USERNAME=admin NEXUS_COPY_DEST_PASSWORD=...
+N=/tmp/nexus-copy-cli; H=http://127.0.0.1:8081; D=$(mktemp -d)
+
+$N --source-url $H --source-repository maven-releases --dest-url file://$D/out com.example:real-lib:1.0.0
+$N --source-url $H --source-repository maven-snapshots --dest-url file://$D/out com.example:real-lib:1.0-SNAPSHOT
+$N --source-url file://$D/out --dest-url $H --dest-repository copy-test --dest-snapshot-repository copy-snap \
+     com.example:real-lib:1.0.0 com.example:real-lib:1.0-SNAPSHOT
+$N --source-url $H --source-repository maven-central --dest-url file://$D/central org.slf4j:slf4j-api:2.0.13
+```
+
+What a real Nexus 3 (3.99.2, Community Edition) taught, all of it now in
+tests:
+
+| Finding | Where it lives |
+|---|---|
+| `/components` ignores `namespace`, `name`, `version`: the whole repository comes back | `nexus3.componentsOf` filters every page by the exact coordinates; `TestNexus3ListingIsFilteredByExactGAV` |
+| Asset paths start with `/` | trimmed in `ListVersion` |
+| Each snapshot build is its own component | `gav.IsBuildVersion`, `buildVersion`; `TestNexus3SnapshotBuildsAreListed` |
+| A proxy lists nothing until the files were requested once | `warmProxy` requests the POM and the main artifact; `TestNexus3ProxyIsWarmedUp` |
+| `<packaging>bundle</packaging>` is published as `.jar` | `fileExtension`; `TestFileExtension` |
+| A snapshot was uploaded into a `RELEASE` repository and failed one file at a time | preflight targets; `TestSnapshotIntoReleaseRepoIsRefusedBeforeUpload` |
+| A throttled account (`429 Too many authentication attempts`) came as a whole HTML page, and as "cannot detect Nexus version" | `errorBody`, `describeProbe`; `TestErrorBody`, `TestDetectFailureNamesTheAnswers` |
+| Credentials from the environment broke a `file://` side | credentials and `api` are ignored for a directory |
+| A raw `PUT` leaves no `.sha1`/`.md5` next to the file: Nexus 3 generates none | not a defect: checksums are copied only when the source has them |
+
+The fake of Nexus 3 in `internal/cli/root_test.go` (`nx3srv`) answers both
+listing endpoints with every registered component, without filters, the way
+Nexus 3.99 does: keep it so when you extend it.
+
+**Nexus 2 was never tried against a real server.** Its client is written
+from the documented API and tested with hand-made fixtures only.
+
 ## Building a release by hand
 
 ```bash

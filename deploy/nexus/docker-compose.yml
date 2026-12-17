@@ -1,0 +1,31 @@
+# A disposable Sonatype Nexus 3 for trying nexus-copy-cli and for
+# end-to-end checks against a real server.
+#
+#   docker compose -f deploy/nexus/docker-compose.yml up -d
+#   open http://localhost:8081 and sign in as admin / admin123
+#
+# On the first start Nexus writes the generated admin password to
+# /nexus-data/admin.password inside the volume; the file disappears after the
+# first sign-in. The anonymous user below keeps the test repositories
+# readable without credentials.
+services:
+  nexus:
+    image: docker.io/sonatype/nexus3:latest
+    container_name: nexus-copy-cli-nexus
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      # The JVM needs about 2.7 GB of RAM; lower it on a small machine.
+      INSTALL4J_ADD_VM_PARAMS: "-Xms1g -Xmx2g -XX:MaxDirectMemorySize=1g -Dnexus.datastore.enabled=true"
+    volumes:
+      - nexus-data:/nexus-data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/service/rest/v1/status || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: unless-stopped
+
+volumes:
+  nexus-data:

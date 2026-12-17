@@ -11,4 +11,5 @@
   `~/.m2/repository` as a side.
 - [CI/CD and releases](ci-cd.md): GitHub Actions workflows, published
   artifacts and the release process.
-- [Development](development.md): project layout, tests, benchmarks, building.
+- [Development](development.md): project layout, tests, benchmarks, building,
+  and checking against a real Nexus (`deploy/nexus/`).

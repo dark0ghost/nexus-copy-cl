@@ -186,12 +186,41 @@ API endpoints in use:
 |---|---|---|
 | Detection | `GET /service/rest/v1/status` | `GET /service/local/status` |
 | Preflight | `GET /service/rest/v1/repositories`, `GET /service/rest/v1/repositorySettings` | `GET /service/local/repositories` |
-| Listing | `GET /service/rest/v1/components` | content listing of the version directory |
+| Listing | `GET /service/rest/v1/search`, falling back to `GET /service/rest/v1/components` | content listing of the version directory |
 | Content | `/repository/<repo>/<path>` | `/service/local/repositories/<repo>/content/<path>` |
 
 If a reverse proxy rewrites or hides these paths, set `--source-api` and
 `--dest-api` to `nexus2` or `nexus3` so detection is skipped, and check that
 the content paths reach Nexus.
+
+Two things about listing on Nexus 3:
+
+- **The listing is filtered by the tool, not by the server.** Nexus 3.99
+  answers `/components` with every component of the repository whatever
+  coordinates are asked for. The tool reads `/search` when the server has it
+  and keeps only the files of the asked `groupId`, `artifactId` and `version`.
+  A GAV that is not there is reported as `not found`, never as the files of
+  another artifact.
+- **The builds of a snapshot are listed separately.** Nexus 3.99 gives every
+  timestamped build its own version (`1.0-20261217.101500-7`) next to the base
+  one (`1.0-SNAPSHOT`). Both are read; `maven-metadata.xml` names the current
+  build, and the files of the other builds are left out as before.
+
+### Proxy and group repositories
+
+A *hosted* repository and a *group* are listed as they are. A *proxy*
+repository (a mirror of Maven Central or of another Nexus) has nothing to
+list for an artifact nobody has asked it for yet. When the listing comes
+back empty, the tool requests the POM and the main artifact of the GAV from
+the proxy once, which makes the proxy fetch and cache them, and lists again.
+What a proxy then holds, and what gets copied:
+
+- the POM and the main artifact, always;
+- checksum files, classifier variants (`-sources`, `-javadoc`) and other
+  files only if someone requested them from that proxy before.
+
+Classifier variants are not requested by the tool: it does not know which
+ones exist upstream.
 
 ## Troubleshooting
 
@@ -206,6 +235,8 @@ the content paths reach Nexus.
 | `repository "X" does not accept SNAPSHOT versions (version policy RELEASE)` | Pass `--dest-snapshot-repository`, or use a `MIXED` repository. |
 | `component g:a:v in repository "R": not found` | No such version in the source repository, or the user cannot read it. |
 | `HTTP 407 ...` / `unexpected response from ...: not valid JSON` | A proxy or a login page answers instead of Nexus. Check the base URL and set the API explicitly. |
+| `cannot detect Nexus version at ...: /service/rest/v1/status answered HTTP 429, ...` | Nexus throttles the account after several requests with a wrong password (`Too many authentication attempts`). Wait a minute, fix the credentials, run again. The message names what each detection URL answered. |
+| `HTTP 403 ...` on every upload to a fresh Nexus | The Community Edition requires the EULA to be accepted (wizard at the UI or `POST /service/rest/v1/system/eula`), and the `admin` account must have its password changed from the generated one. |
 | `sha1 mismatch: got ..., want ...` | The source served a file that differs from its checksum, or the download was cut. Run again with `--overwrite`; check the network if it stays. |
 | `destination authorization failed for ...: check deploy permissions` | The uploads are rejected as unauthorized; the run was stopped. |
 | `cannot write temp file: ... no space left on device` | Free the temp directory or point `--temp-dir` elsewhere. |

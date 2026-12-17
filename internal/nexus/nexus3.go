@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/url"
 	"nexus-copy-cli/internal/gav"
+	"regexp"
 	"sort"
+	"strings"
 )
 
 const smallReadLimit = 1024 * 1024
@@ -60,57 +62,57 @@ func (n *nexus3) RepoInfo(ctx context.Context, repo string) (RepoInfo, error) {
 	return info, nil
 }
 
+// n3Component is an item of the Components and the Search APIs. Both give
+// the same shape; only their filtering differs.
+type n3Component struct {
+	Group   string `json:"group"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Assets  []struct {
+		Path     string `json:"path"`
+		FileSize int64  `json:"fileSize"`
+		Checksum struct {
+			SHA1 string `json:"sha1"`
+		} `json:"checksum"`
+	} `json:"assets"`
+}
+
 type n3ComponentPage struct {
-	Items []struct {
-		Assets []struct {
-			Path     string `json:"path"`
-			FileSize int64  `json:"fileSize"`
-			Checksum struct {
-				SHA1 string `json:"sha1"`
-			} `json:"checksum"`
-		} `json:"assets"`
-	} `json:"items"`
-	ContinuationToken string `json:"continuationToken"`
+	Items             []n3Component `json:"items"`
+	ContinuationToken string        `json:"continuationToken"`
 }
 
 func (n *nexus3) ListVersion(ctx context.Context, g gav.GAV) ([]File, error) {
-	q := url.Values{}
-	q.Set("repository", n.c.repo)
-	q.Set("namespace", g.GroupID)
-	q.Set("name", g.ArtifactID)
-	q.Set("version", g.Version)
-	byPath := make(map[string]File)
-	token := ""
-	for {
-		params := q
-		if token != "" {
-			params = url.Values{}
-			for k, v := range q {
-				params[k] = v
-			}
-			params.Set("continuationToken", token)
+	components, err := n.componentsOf(ctx, g)
+	if err != nil {
+		if isNotFound(err) {
+			return nil, fmt.Errorf("component %s in repository %q: %w", g.String(), n.c.repo, ErrNotFound)
 		}
-		var page n3ComponentPage
-		if err := n.c.getJSON(ctx, n.c.baseURL+"/service/rest/v1/components?"+params.Encode(), &page, nil); err != nil {
-			if isNotFound(err) {
-				return nil, fmt.Errorf("component %s in repository %q: %w", g.String(), n.c.repo, ErrNotFound)
-			}
+		return nil, err
+	}
+	if len(components) == 0 {
+		if err := n.warmProxy(ctx, g); err != nil {
 			return nil, err
 		}
-		for _, item := range page.Items {
-			for _, a := range item.Assets {
-				if a.Path == "" {
-					continue
-				}
-				if _, ok := byPath[a.Path]; ok {
-					continue
-				}
-				byPath[a.Path] = File{Path: a.Path, Size: a.FileSize, SHA1: a.Checksum.SHA1}
-			}
+		if components, err = n.componentsOf(ctx, g); err != nil {
+			return nil, err
 		}
-		token = page.ContinuationToken
-		if token == "" {
-			break
+	}
+	byPath := make(map[string]File)
+	dir := g.DirPath()
+	for _, c := range components {
+		for _, a := range c.Assets {
+			// Nexus reports asset paths with a leading slash
+			// ("/com/example/..."); a File path is relative to the
+			// repository root.
+			p := strings.TrimPrefix(a.Path, "/")
+			if p == "" || !strings.HasPrefix(p, dir+"/") {
+				continue
+			}
+			if _, ok := byPath[p]; ok {
+				continue
+			}
+			byPath[p] = File{Path: p, Size: a.FileSize, SHA1: a.Checksum.SHA1}
 		}
 	}
 	if len(byPath) == 0 {
@@ -122,6 +124,183 @@ func (n *nexus3) ListVersion(ctx context.Context, g gav.GAV) ([]File, error) {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
+}
+
+// componentsOf returns the components of exactly one GAV: its base
+// component and, for a snapshot, the components of its timestamped builds.
+//
+// The server-side filters are never trusted: Nexus 3.99 answers
+// /components with every component of the repository whatever namespace,
+// name and version are asked for, and copying "whatever came back" would
+// copy other artifacts. Every page is filtered here by the exact
+// coordinates. The Search API is used because it still filters on the
+// server, which keeps a large repository from being paged through; if a
+// server does not have it, /components is read instead.
+func (n *nexus3) componentsOf(ctx context.Context, g gav.GAV) ([]n3Component, error) {
+	base, err := n.search(ctx, g, g.Version)
+	if err != nil {
+		return nil, err
+	}
+	if !g.IsSnapshot() {
+		return base, nil
+	}
+	// Nexus 3.99 lists every build of a snapshot as a component of its own.
+	// The current build is named by maven-metadata.xml; without the file,
+	// every version of the artifact is read and filtered.
+	if build, ok := n.buildVersion(ctx, g); ok {
+		builds, err := n.search(ctx, g, build)
+		if err != nil {
+			return nil, err
+		}
+		return append(base, builds...), nil
+	}
+	all, err := n.search(ctx, g, "")
+	if err != nil {
+		return nil, err
+	}
+	return append(base, matching(all, g)...), nil
+}
+
+// search lists the artifact in one version, or in every version when
+// version is empty.
+func (n *nexus3) search(ctx context.Context, g gav.GAV, version string) ([]n3Component, error) {
+	q := url.Values{}
+	q.Set("repository", n.c.repo)
+	q.Set("group", g.GroupID)
+	q.Set("name", g.ArtifactID)
+	if version != "" {
+		q.Set("version", version)
+	}
+	components, err := n.listPages(ctx, n.c.baseURL+"/service/rest/v1/search", q)
+	if err == nil {
+		return matching(components, g), nil
+	}
+	if !isEndpointMissing(err) {
+		return nil, err
+	}
+	// No Search API: /components takes the same coordinates under other
+	// names, and filters them or not.
+	byNamespace := url.Values{}
+	byNamespace.Set("repository", n.c.repo)
+	byNamespace.Set("namespace", g.GroupID)
+	byNamespace.Set("name", g.ArtifactID)
+	if version != "" {
+		byNamespace.Set("version", version)
+	}
+	components, err = n.listPages(ctx, n.c.baseURL+"/service/rest/v1/components", byNamespace)
+	if err != nil {
+		return nil, err
+	}
+	return matching(components, g), nil
+}
+
+var (
+	timestampRe   = regexp.MustCompile(`<timestamp>([^<]+)</timestamp>`)
+	buildNumberRe = regexp.MustCompile(`<buildNumber>(\d+)</buildNumber>`)
+)
+
+// buildVersion reads the version of the current build of a snapshot from
+// maven-metadata.xml of the source: base-timestamp-buildNumber.
+func (n *nexus3) buildVersion(ctx context.Context, g gav.GAV) (string, bool) {
+	data, err := n.ReadSmall(ctx, g.DirPath()+"/maven-metadata.xml", 1024*1024)
+	if err != nil {
+		return "", false
+	}
+	ts := timestampRe.FindSubmatch(data)
+	bn := buildNumberRe.FindSubmatch(data)
+	if ts == nil || bn == nil {
+		return "", false
+	}
+	v := strings.TrimSuffix(g.Version, "-SNAPSHOT") + "-" + string(ts[1]) + "-" + string(bn[1])
+	return v, g.IsBuildVersion(v)
+}
+
+// matching keeps the components of one GAV. A SNAPSHOT version is answered
+// as its base component and, by Nexus 3.99, as one component per
+// timestamped build; the build files live in the version directory too.
+func matching(components []n3Component, g gav.GAV) []n3Component {
+	var out []n3Component
+	for _, c := range components {
+		if c.Group == g.GroupID && c.Name == g.ArtifactID && (c.Version == g.Version || g.IsBuildVersion(c.Version)) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+var packagingRe = regexp.MustCompile(`(?s)<packaging>\s*([^<\s]+)\s*</packaging>`)
+
+// fileExtension returns the extension of the main artifact of a POM.
+// Most Maven packagings name their file; some do not, and a POM without
+// <packaging> is a jar.
+func fileExtension(pom []byte) string {
+	packaging := "jar"
+	if m := packagingRe.FindSubmatch(pom); m != nil {
+		packaging = strings.ToLower(string(m[1]))
+	}
+	switch packaging {
+	case "bundle", "maven-plugin":
+		return "jar"
+	}
+	return packaging
+}
+
+// warmProxy asks the repository for the POM and the main artifact of the
+// GAV. A proxy repository lists nothing for an artifact nobody ever asked it
+// for: the files have to be requested once before they show up in a listing.
+// Only these two are requested; classifier variants stay unknown.
+func (n *nexus3) warmProxy(ctx context.Context, g gav.GAV) error {
+	dir := g.DirPath()
+	base := dir + "/" + g.ArtifactID + "-" + g.Version
+	data, err := n.ReadSmall(ctx, base+".pom", 1024*1024)
+	if err != nil {
+		// Without a POM the component is not there; the listing says so.
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	resp, err := n.c.do(ctx, "GET", n.c.contentURL3(base+"."+fileExtension(data)), nil, -1, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	return ctx.Err()
+}
+
+// isEndpointMissing reports whether the server does not have the endpoint
+// or the repository: an older Nexus, or a proxy that hides the path.
+func isEndpointMissing(err error) bool {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.Code == 400 || se.Code == 404 || se.Code == 405
+	}
+	return isNotFound(err)
+}
+
+func (n *nexus3) listPages(ctx context.Context, endpoint string, q url.Values) ([]n3Component, error) {
+	var all []n3Component
+	token := ""
+	for {
+		params := q
+		if token != "" {
+			params = url.Values{}
+			for k, v := range q {
+				params[k] = v
+			}
+			params.Set("continuationToken", token)
+		}
+		var page n3ComponentPage
+		if err := n.c.getJSON(ctx, endpoint+"?"+params.Encode(), &page, nil); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Items...)
+		token = page.ContinuationToken
+		if token == "" {
+			return all, nil
+		}
+	}
 }
 
 func isNotFound(err error) bool {

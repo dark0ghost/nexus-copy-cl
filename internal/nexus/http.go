@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -95,9 +96,31 @@ func statusErrFrom(resp *http.Response, rawURL string) *statusError {
 		Code:       resp.StatusCode,
 		Status:     resp.Status,
 		URL:        rawURL,
-		Body:       strings.TrimSpace(string(body)),
+		Body:       errorBody(body),
 		RetryAfter: retryAfterSeconds(resp.Header.Get("Retry-After")),
 	}
+}
+
+// htmlTitleRe picks the <title> of an HTML error page.
+var htmlTitleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
+// errorBody shortens the body of an error response for the error message.
+// Nexus answers with a whole HTML page for some errors (for example a
+// throttled account); only its title is worth printing.
+func errorBody(body []byte) string {
+	text := strings.TrimSpace(string(body))
+	if strings.HasPrefix(strings.ToLower(text), "<!doctype") || strings.HasPrefix(strings.ToLower(text), "<html") {
+		if m := htmlTitleRe.FindStringSubmatch(text); m != nil {
+			text = m[1]
+		} else {
+			text = ""
+		}
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	if r := []rune(text); len(r) > 200 {
+		return string(r[:200]) + "..."
+	}
+	return text
 }
 
 func retryAfterSeconds(v string) int {
@@ -230,13 +253,26 @@ func (c *conn) detectedKind() Kind {
 func detect(ctx context.Context, c *conn) (Kind, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if code, err := probe(ctx, c, c.baseURL+"/service/rest/v1/status"); err == nil && (code == 200 || code == 401) {
+	rest, restErr := probe(ctx, c, c.baseURL+"/service/rest/v1/status")
+	if restErr == nil && (rest == 200 || rest == 401) {
 		return KindNexus3, nil
 	}
-	if code, err := probe(ctx, c, c.baseURL+"/service/local/status"); err == nil && (code == 200 || code == 401) {
+	local, localErr := probe(ctx, c, c.baseURL+"/service/local/status")
+	if localErr == nil && (local == 200 || local == 401) {
 		return KindNexus2, nil
 	}
-	return "", fmt.Errorf("cannot detect Nexus version at %s: check the URL or set api explicitly (nexus2/nexus3)", c.baseURL)
+	// Say what the server answered: a login page, a throttled account or a
+	// wrong URL all land here, and "cannot detect" alone does not tell them
+	// apart.
+	return "", fmt.Errorf("cannot detect Nexus version at %s: /service/rest/v1/status %s, /service/local/status %s; check the URL or set api explicitly (nexus2/nexus3)",
+		c.baseURL, describeProbe(rest, restErr), describeProbe(local, localErr))
+}
+
+func describeProbe(code int, err error) string {
+	if err != nil {
+		return "failed: " + err.Error()
+	}
+	return fmt.Sprintf("answered HTTP %d", code)
 }
 
 func probe(ctx context.Context, c *conn, rawURL string) (int, error) {

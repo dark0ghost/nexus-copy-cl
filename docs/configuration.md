@@ -56,8 +56,8 @@ concurrency: 8
 | `url` | yes | Base URL of the server (`https://host`), or a `file://` directory. No `/repository/<name>` suffix, no query or fragment. |
 | `repository` | yes for a server | Maven repository name. Must be empty for a `file://` directory. |
 | `snapshot_repository` | no, destination only | Repository that receives `-SNAPSHOT` versions. When empty, snapshots go to `repository`. Must be empty for a `file://` directory. |
-| `api` | no | `auto` (default), `nexus2` or `nexus3`. |
-| `username`, `password` | no | Basic auth credentials. `password` without `username` is an error. Not used for a `file://` directory. |
+| `api` | no | `auto` (default), `nexus2` or `nexus3`. Ignored for a `file://` directory. |
+| `username`, `password` | no | Basic auth credentials. `password` without `username` is an error. Ignored for a `file://` directory. |
 
 ### Top-level fields
 

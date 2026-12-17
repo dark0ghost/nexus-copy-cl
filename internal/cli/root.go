@@ -379,8 +379,14 @@ func run(cmd *urf.Command, f *flags, stdout, stderr io.Writer) error {
 		}
 	}
 	targets = append(targets, transfer.RepoTarget{Name: dstCfg.Repository, Snapshot: false})
-	if anySnapshot && dstCfg.SnapshotRepository != "" {
-		targets = append(targets, transfer.RepoTarget{Name: dstCfg.SnapshotRepository, Snapshot: true})
+	if anySnapshot {
+		// Without a snapshot repository snapshots go to the main one, which
+		// must then accept them.
+		if dstCfg.SnapshotRepository != "" {
+			targets = append(targets, transfer.RepoTarget{Name: dstCfg.SnapshotRepository, Snapshot: true})
+		} else {
+			targets = append(targets, transfer.RepoTarget{Name: dstCfg.Repository, Snapshot: true})
+		}
 	}
 	if err := transfer.Preflight(ctx, dst, targets); err != nil {
 		return &exitError{code: 2, err: err}

@@ -184,13 +184,14 @@ type RepoTarget struct {
 }
 
 func Preflight(ctx context.Context, dest nexus.Client, targets []RepoTarget) error {
-	seen := make(map[string]bool)
+	// The same repository can be the target of releases and of snapshots.
+	seen := make(map[RepoTarget]bool)
 	for _, target := range targets {
 		repo := target.Name
-		if repo == "" || seen[repo] {
+		if repo == "" || seen[target] {
 			continue
 		}
-		seen[repo] = true
+		seen[target] = true
 		info, err := dest.RepoInfo(ctx, repo)
 		if errors.Is(err, nexus.ErrNotFound) {
 			return fmt.Errorf("repository %q not found on destination", repo)

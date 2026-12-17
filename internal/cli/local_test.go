@@ -279,3 +279,42 @@ func TestConcurrentEndToEnd(t *testing.T) {
 		t.Fatalf("second run must skip all files, got: %s", errBuf.String())
 	}
 }
+
+// A snapshot copy must be refused before any upload when the destination
+// repository does not accept snapshots, snapshot repository or not.
+func TestSnapshotIntoReleaseRepoIsRefusedBeforeUpload(t *testing.T) {
+	for name, extra := range map[string][]string{
+		"without snapshot repository":    nil,
+		"snapshot repository is RELEASE": {"--dest-snapshot-repository", "rel"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const snap = "com/example/lib-a/1.0-SNAPSHOT"
+			src := newNX3("repo")
+			src.files[snap+"/maven-metadata.xml"] = []byte(snapshotMetaXML)
+			src.files[snap+"/lib-a-1.0-SNAPSHOT.jar"] = []byte("snap-jar")
+			src.setComponents("com.example", "lib-a", "1.0-SNAPSHOT", []string{snap + "/lib-a-1.0-SNAPSHOT.jar", snap + "/maven-metadata.xml"})
+			srcSrv := httptest.NewServer(src)
+			defer srcSrv.Close()
+
+			dst := newNX3("rel")
+			dst.repos = `[{"name": "rel", "format": "maven2", "type": "hosted"}]`
+			dst.settings = `[{"name": "rel", "format": "maven2", "type": "hosted", "maven": {"versionPolicy": "RELEASE"}}]`
+			dstSrv := httptest.NewServer(dst)
+			defer dstSrv.Close()
+
+			args := []string{"--source-url", srcSrv.URL, "--source-repository", "repo", "--source-api", "nexus3",
+				"--dest-url", dstSrv.URL, "--dest-repository", "rel", "--dest-api", "nexus3", "--quiet"}
+			args = append(args, extra...)
+			var out, errBuf bytes.Buffer
+			if code := ExecuteIO(&out, &errBuf, append(args, "com.example:lib-a:1.0-SNAPSHOT")...); code != 2 {
+				t.Fatalf("exit code = %d, want 2; stderr: %s", code, errBuf.String())
+			}
+			if want := `repository "rel" does not accept SNAPSHOT versions`; !strings.Contains(errBuf.String(), want) {
+				t.Fatalf("stderr %q does not contain %q", errBuf.String(), want)
+			}
+			if len(dst.uploads) != 0 {
+				t.Fatalf("nothing must be uploaded, got %d uploads", len(dst.uploads))
+			}
+		})
+	}
+}

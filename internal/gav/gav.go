@@ -3,6 +3,7 @@ package gav
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -18,6 +19,21 @@ func (g GAV) String() string {
 
 func (g GAV) IsSnapshot() bool {
 	return strings.HasSuffix(g.Version, "-SNAPSHOT")
+}
+
+// buildVersionRe matches the version Nexus gives to one build of a snapshot:
+// the version without -SNAPSHOT, a timestamp and a build number.
+var buildVersionRe = regexp.MustCompile(`^(.+)-\d{8}\.\d{6}-\d+$`)
+
+// IsBuildVersion reports whether v is one timestamped build of the snapshot
+// version g: for 1.0-SNAPSHOT that is 1.0-20261217.101500-7. Nexus lists
+// such builds as components of their own, next to the base version.
+func (g GAV) IsBuildVersion(v string) bool {
+	if !g.IsSnapshot() {
+		return false
+	}
+	m := buildVersionRe.FindStringSubmatch(v)
+	return m != nil && m[1] == strings.TrimSuffix(g.Version, "-SNAPSHOT")
 }
 
 func (g GAV) DirPath() string {

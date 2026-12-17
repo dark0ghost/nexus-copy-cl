@@ -38,18 +38,28 @@ the one that directly contains the group directories.
                 └── lib-a-1.0.0.pom
 ```
 
-Because of that, a directory has no repository name, no API version and no
-credentials. Setting any of them is an error:
+Because of that, a directory has no repository name: setting `repository` is
+an error. Credentials and `api` are ignored for a directory, since they often
+reach it through the environment set up for the Nexus side (`NEXUS_COPY_*`).
 
 ```text
 error: dest.repository: must not be set for a local directory, the URL is the repository root (got "maven-releases")
-error: dest.api: a local directory has no Nexus API, got "nexus3"
-error: dest.username: credentials are not used by a local directory
-error: dest.snapshot_repository: a local directory has a single root, snapshots are stored next to releases
 ```
 
 `--dest-snapshot-repository` is rejected too: a directory has a single tree,
 snapshots go next to releases.
+
+```text
+error: dest.snapshot_repository: a local directory has a single root, snapshots are stored next to releases
+```
+
+So with the credentials of the Nexus side exported, both directions work
+without touching the environment:
+
+```bash
+export NEXUS_COPY_SOURCE_PASSWORD=... NEXUS_COPY_DEST_PASSWORD=...
+nexus-copy-cli --source prod-src --dest-url file:///opt/offline-repo --file artifacts.txt
+```
 
 ## Path syntax
 
