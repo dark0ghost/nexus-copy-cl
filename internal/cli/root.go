@@ -568,7 +568,7 @@ func unknownShorthand(c rune, token string) error {
 func ExecuteIO(stdout, stderr io.Writer, args ...string) int {
 	state := &runState{}
 	cmd := NewRoot(stdout, stderr, state)
-	// Run takes os.Args-style arguments: the program name comes first.
+
 	err := cmd.Run(context.Background(), append([]string{rootName}, args...))
 	if err == nil {
 		return 0
