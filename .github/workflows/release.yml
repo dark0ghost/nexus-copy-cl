@@ -7,6 +7,9 @@ on:
 permissions:
   contents: write
   packages: write
+  # The type=gha cache exporter writes through the Actions cache API,
+  # which the token is only allowed to touch with actions: write.
+  actions: write
 
 env:
   IMAGE_NAME: ${{ github.repository }}

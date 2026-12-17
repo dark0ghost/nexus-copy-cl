@@ -30,7 +30,11 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       packages: write
+      # The type=gha cache exporter writes through the Actions cache API,
+      # which the token is only allowed to touch with actions: write.
+      actions: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
