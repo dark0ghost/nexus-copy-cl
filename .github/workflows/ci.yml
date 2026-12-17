@@ -25,7 +25,7 @@ jobs:
       - name: Race tests, repeated
         run: go test -race -count=10 -run 'Concurrent|^TestReporter' ./...
       - name: Build
-        run: CGO_ENABLED=0 go build -trimpath ./cmd
+        run: CGO_ENABLED=0 go build -trimpath -o nexus-copy-cli ./cmd
 
   docker:
     runs-on: ubuntu-latest
