@@ -1,0 +1,12 @@
+[
+  {
+    "name": "repo",
+    "format": "maven2",
+    "type": "hosted",
+    "url": "http://nexus.example.com/repository/repo",
+    "maven": {
+      "versionPolicy": "RELEASE",
+      "layoutPolicy": "STRICT"
+    }
+  }
+]

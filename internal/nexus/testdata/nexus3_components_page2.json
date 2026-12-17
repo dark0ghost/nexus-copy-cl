@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "id": "c1",
+      "repository": "repo",
+      "format": "maven2",
+      "group": "org.foo",
+      "name": "big-lib",
+      "version": "2.0.0",
+      "assets": [
+        {
+          "downloadUrl": "http://nexus.example.com/repository/repo/org/foo/big-lib/2.0.0/big-lib-2.0.0.jar",
+          "path": "org/foo/big-lib/2.0.0/big-lib-2.0.0.jar",
+          "id": "a2",
+          "repository": "repo",
+          "checksum": { "sha1": "5555555555555555555555555555555555555555" },
+          "fileSize": 9000
+        },
+        {
+          "downloadUrl": "http://nexus.example.com/repository/repo/org/foo/big-lib/2.0.0/big-lib-2.0.0-javadoc.jar",
+          "path": "org/foo/big-lib/2.0.0/big-lib-2.0.0-javadoc.jar",
+          "id": "a3",
+          "repository": "repo",
+          "checksum": { "sha1": "6666666666666666666666666666666666666666" },
+          "fileSize": 100
+        }
+      ]
+    }
+  ],
+  "continuationToken": null
+}

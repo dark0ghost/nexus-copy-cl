@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "id": "c1",
+      "repository": "repo",
+      "format": "maven2",
+      "group": "org.foo",
+      "name": "big-lib",
+      "version": "2.0.0",
+      "assets": [
+        {
+          "downloadUrl": "http://nexus.example.com/repository/repo/org/foo/big-lib/2.0.0/big-lib-2.0.0.pom",
+          "path": "org/foo/big-lib/2.0.0/big-lib-2.0.0.pom",
+          "id": "a1",
+          "repository": "repo",
+          "checksum": { "sha1": "4444444444444444444444444444444444444444" },
+          "fileSize": 400
+        }
+      ]
+    }
+  ],
+  "continuationToken": "tok-1"
+}

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "repo",
+    "format": "maven2",
+    "type": "hosted",
+    "url": "http://nexus.example.com/repository/repo"
+  },
+  {
+    "name": "grp",
+    "format": "maven2",
+    "type": "group",
+    "url": "http://nexus.example.com/repository/grp"
+  }
+]

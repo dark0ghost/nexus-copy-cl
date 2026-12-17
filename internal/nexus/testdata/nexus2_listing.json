@@ -1,0 +1,32 @@
+{
+  "data": [
+    {
+      "text": "lib-a-1.0.0.pom",
+      "leaf": true,
+      "lastModified": "2026-12-15 10:00:00.0 UTC",
+      "sizeOnDisk": 500,
+      "resourceURI": "http://nexus.example.com/service/local/repositories/repo/content/com/example/lib-a/1.0.0/lib-a-1.0.0.pom"
+    },
+    {
+      "text": "lib-a-1.0.0.jar",
+      "leaf": true,
+      "lastModified": "2026-12-15 10:00:01.0 UTC",
+      "sizeOnDisk": 1234,
+      "resourceURI": "http://nexus.example.com/service/local/repositories/repo/content/com/example/lib-a/1.0.0/lib-a-1.0.0.jar"
+    },
+    {
+      "text": "lib-a-1.0.0-sources.jar",
+      "leaf": true,
+      "lastModified": "2026-12-15 10:00:02.0 UTC",
+      "sizeOnDisk": 567,
+      "resourceURI": "http://nexus.example.com/service/local/repositories/repo/content/com/example/lib-a/1.0.0/lib-a-1.0.0-sources.jar"
+    },
+    {
+      "text": "maven-metadata.xml",
+      "leaf": true,
+      "lastModified": "2026-12-15 10:00:03.0 UTC",
+      "sizeOnDisk": 300,
+      "resourceURI": "http://nexus.example.com/service/local/repositories/repo/content/com/example/lib-a/1.0.0/maven-metadata.xml"
+    }
+  ]
+}
